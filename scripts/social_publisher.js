@@ -8,7 +8,7 @@ loadEnvConfig(projectDir);
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const telegramToken = process.env.TELEGRAM_BOT_TOKEN || '8804911352:AAHHtQG4pjoEuteBf0xlYuDqb45O6YEmaA0';
-const telegramChannel = '@CholloHunter_bot'; // Tu canal de Telegram
+const telegramChannel = process.env.TELEGRAM_CHANNEL || '@CholloHunter_bot'; // Tu canal de Telegram o fallback
 
 // 2. Inicializar cliente de Supabase
 if (!supabaseUrl || !supabaseAnonKey) {
