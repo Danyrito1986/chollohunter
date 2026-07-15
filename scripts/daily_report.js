@@ -49,7 +49,7 @@ async function getSkimlinksCommissions() {
     if (!clientId || !clientSecret) {
         return {
             configured: false,
-            message: "⚠️ <i>Skimlinks API no configurada (falta SKIMLINKS_CLIENT_ID / SECRET en el .env)</i>"
+            message: "⏳ <i>Skimlinks: Integración en pausa (en espera de aprobación de tu cuenta)</i>"
         };
     }
 
@@ -154,7 +154,8 @@ async function runReport() {
     let topProductClicks = 0;
 
     try {
-        const topProductId = Object.keys(productClicks).reduce((a, b) => productClicks[a] > productClicks[b] ? a : b, null);
+        const keys = Object.keys(productClicks);
+        const topProductId = keys.length > 0 ? keys.reduce((a, b) => productClicks[a] > productClicks[b] ? a : b) : null;
         if (topProductId) {
             topProductClicks = productClicks[topProductId];
             const { data: offer } = await supabase

@@ -182,35 +182,53 @@ async function resolveRedirect(urlString) {
         
         let finalUrl = targetUrlString;
         
-        if (isPepperVisit) {
-            // Hacemos GET para leer el cuerpo HTML con el meta refresh
-            const response = await fetch(targetUrlString, {
-                method: 'GET',
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36'
-                }
-            });
-            if (response.ok) {
-                if (response.url && response.url !== targetUrlString) {
-                    finalUrl = response.url;
-                } else {
-                    const html = await response.text();
-                    const extracted = extractUrlFromPepperHtml(html);
-                    if (extracted) {
-                        finalUrl = extracted;
+        // Timeout de 5 segundos usando AbortController para prevenir cuelgues indefinidos en red
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 5000);
+        
+        try {
+            if (isPepperVisit) {
+                // Hacemos GET para leer el cuerpo HTML con el meta refresh
+                const response = await fetch(targetUrlString, {
+                    method: 'GET',
+                    signal: controller.signal,
+                    headers: {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36'
+                    }
+                });
+                clearTimeout(timeoutId);
+                
+                if (response.ok) {
+                    if (response.url && response.url !== targetUrlString) {
+                        finalUrl = response.url;
+                    } else {
+                        const html = await response.text();
+                        const extracted = extractUrlFromPepperHtml(html);
+                        if (extracted) {
+                            finalUrl = extracted;
+                        }
                     }
                 }
+            } else {
+                // Si es un acortador estándar (ej: bit.ly, t.co), HEAD es suficiente
+                const response = await fetch(targetUrlString, {
+                    method: 'HEAD',
+                    redirect: 'follow',
+                    signal: controller.signal,
+                    headers: {
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
+                    }
+                });
+                clearTimeout(timeoutId);
+                finalUrl = response.url || targetUrlString;
             }
-        } else {
-            // Si es un acortador estándar (ej: bit.ly, t.co), HEAD es suficiente
-            const response = await fetch(targetUrlString, {
-                method: 'HEAD',
-                redirect: 'follow',
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
-                }
-            });
-            finalUrl = response.url || targetUrlString;
+        } catch (fetchErr) {
+            clearTimeout(timeoutId);
+            if (fetchErr.name === 'AbortError') {
+                console.warn(`⚠️ Timeout de 5 segundos excedido al resolver redirección para: ${targetUrlString}`);
+            } else {
+                console.error(`❌ Error al resolver redirección de red:`, fetchErr.message);
+            }
         }
         
         return cleanAndInjectAffiliate(finalUrl);

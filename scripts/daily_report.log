@@ -1,0 +1,6 @@
+📊 Iniciando generación de reporte diario...
+❌ Error al consultar la API de Skimlinks: Error: Fallo de autenticación Skimlinks: Unauthorized
+    at getSkimlinksCommissions (/Users/danielrivas/Documents/Proyects/cazadora-ofertas/scripts/daily_report.js:69:19)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async runReport (/Users/danielrivas/Documents/Proyects/cazadora-ofertas/scripts/daily_report.js:174:22)
+✅ Mensaje enviado a Telegram correctamente.

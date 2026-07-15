@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import affiliate from '@/lib/affiliate';
+import { resolveRedirect } from '@/lib/affiliate';
 
 export async function GET(request) {
     try {
@@ -10,7 +10,7 @@ export async function GET(request) {
             return NextResponse.json({ error: 'URL is required' }, { status: 400 });
         }
         
-        const resolvedUrl = await affiliate.resolveRedirect(targetUrl);
+        const resolvedUrl = await resolveRedirect(targetUrl);
         return NextResponse.json({ resolvedUrl });
     } catch (err) {
         console.error("Error en API de resolución de enlaces:", err);
