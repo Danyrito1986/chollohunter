@@ -195,7 +195,13 @@ const getCountryFlag = (countryCode) => {
 export default function Home() {
     // --- States ---
     const [offers, setOffers] = useState([]);
+    const [page, setPage] = useState(0);
+    const [hasMore, setHasMore] = useState(true);
+    const [isLoadingMore, setIsLoadingMore] = useState(false);
     const [priceAlerts, setPriceAlerts] = useState([]);
+    const [comments, setComments] = useState([]);
+    const [newCommentContent, setNewCommentContent] = useState('');
+    const [isLoadingComments, setIsLoadingComments] = useState(false);
     const [activeTab, setActiveTab] = useState('home'); // 'home' | 'alerts'
     const [activeCategory, setActiveCategory] = useState('all');
     const [searchQuery, setSearchQuery] = useState('');
@@ -264,6 +270,13 @@ export default function Home() {
             if (local && (local.includes("B0SONYXM5") || local.includes("B0EXAMPLE") || local.includes("B0PS5SLIM") || local.includes("B0TICWATCH5") || local.includes("B09Y2MY138") || local.includes("B0CLF32PML") || local.includes("B0CF1WYZT6") || local.includes("B0C2Y2472F") || !local.includes("Honor Choice") || !local.includes("Nintendo Switch") || !local.includes("wholesale-ebike"))) {
                 localStorage.removeItem("chollohunter_offers");
             }
+
+            // Registrar Service Worker para Notificaciones Push (Fase 5)
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('/sw.js')
+                    .then(reg => console.log('✅ Service Worker registrado para Push:', reg.scope))
+                    .catch(err => console.error('❌ Error al registrar Service Worker:', err));
+            }
         }
         loadInitialData();
     }, []);
@@ -277,6 +290,7 @@ export default function Home() {
                 if (session?.user) {
                     fetchUserVotes(session.user.id);
                 }
+                fetchUserAlerts();
             });
 
             // Escuchar cambios de sesión
@@ -287,6 +301,7 @@ export default function Home() {
                 } else {
                     setMyVotes({});
                 }
+                fetchUserAlerts();
             });
 
             return () => subscription.unsubscribe();
@@ -364,34 +379,86 @@ export default function Home() {
         }
     };
 
-    const loadInitialData = async () => {
-        // 1. Fetch Offers
-        if (supabase) {
-            try {
-                const { data, error } = await supabase
-                    .from('offers')
-                    .select('*')
-                    .order('temp', { ascending: false });
-
-                if (!error && data && data.length > 0) {
-                    const mapped = data.map(item => ({
-                        ...item,
-                        oldPrice: Number(item.old_price),
-                        createdDate: item.created_date,
-                    }));
-                    setOffers(mapped);
-                } else {
-                    loadOffersFromLocalStorage();
+    const handleOAuthLogin = async (provider) => {
+        if (!supabase) {
+            showToast("Supabase no está configurado.", "info");
+            return;
+        }
+        try {
+            const { error } = await supabase.auth.signInWithOAuth({
+                provider: provider,
+                options: {
+                    redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined
                 }
-            } catch (err) {
-                console.error("Fallo al conectar con Supabase, usando LocalStorage:", err);
-                loadOffersFromLocalStorage();
-            }
-        } else {
+            });
+            if (error) throw error;
+        } catch (err) {
+            showToast(err.message || `Error al iniciar sesión con ${provider}`, "info");
+        }
+    };
+
+    const ITEMS_PER_PAGE = 12;
+
+    const fetchOffersPage = async (pageNumber, append = false) => {
+        if (!supabase) {
             loadOffersFromLocalStorage();
+            setHasMore(false);
+            return;
         }
 
-        // 2. Fetch Alerts
+        setIsLoadingMore(true);
+        try {
+            const start = pageNumber * ITEMS_PER_PAGE;
+            const end = start + ITEMS_PER_PAGE - 1;
+
+            const { data, error } = await supabase
+                .from('offers')
+                .select('*')
+                .order('temp', { ascending: false })
+                .range(start, end);
+
+            if (error) throw error;
+
+            if (data) {
+                const mapped = data.map(item => ({
+                    ...item,
+                    oldPrice: Number(item.old_price),
+                    createdDate: item.created_date,
+                }));
+
+                if (append) {
+                    setOffers(prev => [...prev, ...mapped]);
+                } else {
+                    setOffers(mapped);
+                }
+
+                if (data.length < ITEMS_PER_PAGE) {
+                    setHasMore(false);
+                } else {
+                    setHasMore(true);
+                }
+            } else {
+                setHasMore(false);
+            }
+        } catch (err) {
+            console.error("Fallo al conectar con Supabase, usando LocalStorage:", err.message);
+            if (!append) {
+                loadOffersFromLocalStorage();
+                setHasMore(false);
+            }
+        } finally {
+            setIsLoadingMore(false);
+        }
+    };
+
+    const handleLoadMore = async () => {
+        if (isLoadingMore || !hasMore) return;
+        const nextPage = page + 1;
+        setPage(nextPage);
+        await fetchOffersPage(nextPage, true);
+    };
+
+    const fetchUserAlerts = async () => {
         if (supabase) {
             try {
                 const { data, error } = await supabase
@@ -407,18 +474,29 @@ export default function Home() {
                         productImage: item.product_image,
                         targetPrice: Number(item.target_price),
                         userEmail: item.user_email,
-                        currentPrice: Number(item.current_price)
+                        currentPrice: Number(item.current_price),
+                        userId: item.user_id
                     }));
                     setPriceAlerts(mapped);
                 } else {
                     loadAlertsFromLocalStorage();
                 }
             } catch (err) {
+                console.error("Fallo al obtener alertas de Supabase:", err);
                 loadAlertsFromLocalStorage();
             }
         } else {
             loadAlertsFromLocalStorage();
         }
+    };
+
+    const loadInitialData = async () => {
+        // 1. Fetch First Page of Offers
+        setPage(0);
+        await fetchOffersPage(0, false);
+
+        // 2. Fetch Alerts
+        await fetchUserAlerts();
     };
 
     const loadOffersFromLocalStorage = () => {
@@ -815,6 +893,8 @@ export default function Home() {
     const openOfferDetail = (offer) => {
         setSelectedOffer(offer);
         setAlertTargetPrice(Math.round(offer.price * 0.95));
+        setComments([]); // Limpiar comentarios anteriores
+        fetchComments(offer.id);
         setIsDetailModalOpen(true);
     };
 
@@ -837,7 +917,8 @@ export default function Home() {
             productImage: selectedOffer.image,
             targetPrice: Number(alertTargetPrice),
             userEmail: alertUserEmail,
-            currentPrice: selectedOffer.price
+            currentPrice: selectedOffer.price,
+            userId: user?.id || null
         };
 
         // Supabase Insert
@@ -850,7 +931,8 @@ export default function Home() {
                     product_image: newAlert.productImage,
                     target_price: newAlert.targetPrice,
                     user_email: newAlert.userEmail,
-                    current_price: newAlert.currentPrice
+                    current_price: newAlert.currentPrice,
+                    user_id: user?.id || null
                 }]);
                 if (error) throw error;
             } catch (err) {
@@ -882,6 +964,128 @@ export default function Home() {
         setPriceAlerts(updated);
         localStorage.setItem("chollohunter_alerts", JSON.stringify(updated));
         showToast("Alerta eliminada", "info");
+    };
+
+    // --- FORO DE COMENTARIOS (Fase 3) ---
+    const fetchComments = async (offerId) => {
+        if (!supabase) return;
+        setIsLoadingComments(true);
+        try {
+            const { data, error } = await supabase
+                .from('comments')
+                .select('*')
+                .eq('offer_id', offerId)
+                .order('created_at', { ascending: true });
+            if (error) throw error;
+            setComments(data || []);
+        } catch (err) {
+            console.error("Error al obtener comentarios:", err.message);
+        } finally {
+            setIsLoadingComments(false);
+        }
+    };
+
+    const handleAddComment = async (e) => {
+        e.preventDefault();
+        if (!newCommentContent.trim()) return;
+        if (!user) {
+            showToast("Inicia sesión para poder comentar", "info");
+            setAuthMode('login');
+            setIsAuthModalOpen(true);
+            return;
+        }
+
+        try {
+            const { data, error } = await supabase
+                .from('comments')
+                .insert([{
+                    offer_id: selectedOffer.id,
+                    user_id: user.id,
+                    user_email: user.email,
+                    content: newCommentContent.trim()
+                }])
+                .select();
+
+            if (error) throw error;
+
+            if (data && data[0]) {
+                setComments(prev => [...prev, data[0]]);
+                setNewCommentContent('');
+                showToast("¡Comentario publicado!", "success");
+            }
+        } catch (err) {
+            console.error("Error al publicar comentario:", err.message);
+            showToast("Error al publicar comentario", "error");
+        }
+    };
+
+    const handleDeleteComment = async (commentId) => {
+        if (!supabase) return;
+        try {
+            const { error } = await supabase
+                .from('comments')
+                .delete()
+                .eq('id', commentId);
+            if (error) throw error;
+            setComments(prev => prev.filter(c => c.id !== commentId));
+            showToast("Comentario eliminado", "info");
+        } catch (err) {
+            console.error("Error al eliminar comentario:", err.message);
+        }
+    };
+
+    // --- NOTIFICACIONES PUSH (Fase 5) ---
+    const subscribeToNotifications = async () => {
+        if (typeof window === 'undefined') return;
+        if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+            showToast("Notificaciones no soportadas en tu navegador", "info");
+            return;
+        }
+
+        try {
+            const permission = await Notification.requestPermission();
+            if (permission !== 'granted') {
+                showToast("Permiso de notificaciones denegado", "info");
+                return;
+            }
+
+            const registration = await navigator.serviceWorker.ready;
+            
+            // Llave VAPID pública de prueba (se debe cambiar por una real en producción)
+            const VAPID_PUBLIC_KEY = 'BI5mP1y9F1xW-sI5R4tBfGvK7rK_5T4sL3x_fGvK7rK_5T4sL3x_fGvK7rK';
+
+            // Convertir la clave VAPID pública a Uint8Array
+            const urlBase64ToUint8Array = (base64String) => {
+                const padding = '='.repeat((4 - base64String.length % 4) % 4);
+                const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
+                const rawData = window.atob(base64);
+                const outputArray = new Uint8Array(rawData.length);
+                for (let i = 0; i < rawData.length; ++i) {
+                    outputArray[i] = rawData.charCodeAt(i);
+                }
+                return outputArray;
+            };
+
+            const subscription = await registration.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+            });
+
+            if (supabase) {
+                const { error } = await supabase
+                    .from('push_subscriptions')
+                    .insert([{
+                        user_id: user?.id || null,
+                        subscription_json: JSON.stringify(subscription)
+                    }]);
+                if (error && !error.message.includes("duplicate key")) throw error;
+            }
+
+            showToast("¡Notificaciones Push activadas! 🔔", "success");
+        } catch (err) {
+            console.error("Error al suscribirse a notificaciones push:", err);
+            showToast("Error al activar notificaciones", "error");
+        }
     };
 
     // 5. Scrape AI Simulator Form
@@ -1351,6 +1555,41 @@ export default function Home() {
                                     </div>
                                 )}
                             </div>
+                            
+                            {hasMore && (
+                                <div className="load-more-container" style={{ display: 'flex', justifyContent: 'center', marginTop: '40px', marginBottom: '20px' }}>
+                                    <button 
+                                        className="btn-load-more" 
+                                        onClick={handleLoadMore}
+                                        disabled={isLoadingMore}
+                                        style={{ 
+                                            padding: '12px 36px', 
+                                            borderRadius: '50px', 
+                                            fontWeight: '700', 
+                                            background: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
+                                            border: '1px solid #334155',
+                                            color: '#e2e8f0',
+                                            cursor: 'pointer',
+                                            transition: 'all 0.2s ease',
+                                            boxShadow: '0 4px 15px rgba(0,0,0,0.3)',
+                                            fontSize: '14px',
+                                            display: 'flex',
+                                            alignItems: 'center',
+                                            gap: '8px'
+                                        }}
+                                    >
+                                        {isLoadingMore ? (
+                                            <>
+                                                <i className="fa-solid fa-spinner fa-spin"></i> Cargando...
+                                            </>
+                                        ) : (
+                                            <>
+                                                Cargar más chollos <i className="fa-solid fa-chevron-down"></i>
+                                            </>
+                                        )}
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </main>
                 </>
@@ -1359,10 +1598,58 @@ export default function Home() {
             {activeTab === 'alerts' && (
                 /* My Alerts Panel */
                 <section className="alerts-section container">
-                    <div className="alerts-header">
-                        <h2>Mis Alertas de <span className="accent-text">Precio</span></h2>
-                        <p>Recibe notificaciones automáticas en tu correo electrónico cuando las ofertas bajen de precio.</p>
+                    <div className="alerts-header" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: '20px', marginBottom: '30px' }}>
+                        <div style={{ flex: '1 1 300px' }}>
+                            <h2>Mis Alertas de <span className="accent-text">Precio</span></h2>
+                            <p>Recibe notificaciones automáticas cuando tus ofertas favoritas bajen del precio objetivo.</p>
+                        </div>
+                        
+                        {/* Botón de Notificaciones Web Push (Fase 5) */}
+                        <div style={{ background: 'rgba(30, 41, 59, 0.5)', border: '1px solid #1e293b', borderRadius: '12px', padding: '16px', display: 'flex', alignItems: 'center', gap: '15px', backdropFilter: 'blur(10px)', flex: '0 1 auto' }}>
+                            <div style={{ fontSize: '24px', color: '#f59e0b' }}>
+                                <i className="fa-solid fa-bell"></i>
+                            </div>
+                            <div>
+                                <h4 style={{ fontSize: '14px', margin: '0 0 4px 0', fontWeight: '700', color: '#f8fafc' }}>Notificaciones de Navegador</h4>
+                                <p style={{ fontSize: '11px', color: 'var(--text-muted)', margin: '0 0 8px 0' }}>Entérate al instante de bajadas de precio.</p>
+                                <button 
+                                    onClick={subscribeToNotifications}
+                                    className="btn btn-secondary btn-small"
+                                    style={{ 
+                                        padding: '6px 16px', 
+                                        fontSize: '11px', 
+                                        borderRadius: '20px', 
+                                        background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
+                                        border: 'none',
+                                        color: '#0f172a',
+                                        fontWeight: '700',
+                                        cursor: 'pointer'
+                                    }}
+                                >
+                                    Activar Notificaciones Push 🔔
+                                </button>
+                            </div>
+                        </div>
                     </div>
+                    
+                    {!user && (
+                        <div style={{ background: 'rgba(59, 130, 246, 0.1)', border: '1px solid rgba(59, 130, 246, 0.2)', borderRadius: '8px', padding: '12px 16px', marginBottom: '25px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                            <span style={{ fontSize: '13px', color: '#93c5fd' }}>
+                                <i className="fa-solid fa-circle-info" style={{ marginRight: '8px' }}></i> 
+                                Inicia sesión para guardar tus alertas de forma segura en la nube y verlas en cualquier dispositivo.
+                            </span>
+                            <button 
+                                className="btn btn-primary btn-small"
+                                onClick={() => {
+                                    setAuthMode('login');
+                                    setIsAuthModalOpen(true);
+                                }}
+                                style={{ fontSize: '11px', padding: '6px 14px' }}
+                            >
+                                Iniciar Sesión
+                            </button>
+                        </div>
+                    )}
                     
                     <div className="alerts-list">
                         {priceAlerts.length > 0 ? (
@@ -1666,6 +1953,119 @@ export default function Home() {
                                     <i className="fa-solid fa-circle-info"></i> El precio mínimo registrado fue de <strong id="chart-min-price">MXN $0</strong> el día <span id="chart-min-date">-</span>.
                                 </p>
                             </div>
+                            
+                            {/* Comments Section (Fase 3) */}
+                            <div className="detail-comments-section" style={{ marginTop: '30px', borderTop: '1px solid #1f2937', paddingTop: '25px' }}>
+                                <h4 style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '15px' }}>
+                                    <i className="fa-solid fa-comments"></i> Discusión del Chollo ({comments.length})
+                                </h4>
+                                
+                                {/* Lista de comentarios */}
+                                <div className="comments-list" style={{ maxHeight: '250px', overflowY: 'auto', marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '12px', paddingRight: '8px' }}>
+                                    {isLoadingComments ? (
+                                        <div style={{ textAlign: 'center', padding: '20px', color: 'var(--text-muted)' }}>
+                                            <i className="fa-solid fa-spinner fa-spin"></i> Cargando comentarios...
+                                        </div>
+                                    ) : comments.length > 0 ? (
+                                        comments.map((comment) => (
+                                            <div 
+                                                key={comment.id} 
+                                                className="comment-item"
+                                                style={{ 
+                                                    background: '#131b2e', 
+                                                    border: '1px solid #1f2937', 
+                                                    borderRadius: '8px', 
+                                                    padding: '12px 16px',
+                                                    display: 'flex',
+                                                    flexDirection: 'column',
+                                                    gap: '6px',
+                                                    position: 'relative'
+                                                }}
+                                            >
+                                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                                                    <span style={{ fontSize: '12px', fontWeight: '700', color: '#8b5cf6' }}>
+                                                        {comment.user_email}
+                                                    </span>
+                                                    <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                                                        {new Date(comment.created_at).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}
+                                                    </span>
+                                                </div>
+                                                <p style={{ margin: 0, fontSize: '13px', lineHeight: '1.5', color: '#e2e8f0', paddingRight: '20px' }}>{comment.content}</p>
+                                                
+                                                {user && user.id === comment.user_id && (
+                                                    <button 
+                                                        onClick={() => handleDeleteComment(comment.id)}
+                                                        style={{ 
+                                                            position: 'absolute', 
+                                                            right: '12px', 
+                                                            bottom: '12px', 
+                                                            background: 'none', 
+                                                            border: 'none', 
+                                                            color: '#ef4444', 
+                                                            cursor: 'pointer',
+                                                            fontSize: '11px',
+                                                            display: 'flex',
+                                                            alignItems: 'center',
+                                                            gap: '4px',
+                                                            padding: '4px'
+                                                        }}
+                                                        title="Eliminar comentario"
+                                                    >
+                                                        <i className="fa-solid fa-trash"></i>
+                                                    </button>
+                                                )}
+                                            </div>
+                                        ))
+                                    ) : (
+                                        <div style={{ textAlign: 'center', padding: '20px', color: 'var(--text-muted)', fontSize: '13px' }}>
+                                            No hay comentarios todavía. ¡Sé el primero en opinar!
+                                        </div>
+                                    )}
+                                </div>
+                                
+                                {/* Formulario para comentar */}
+                                <form onSubmit={handleAddComment} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                    <textarea
+                                        placeholder={user ? "Escribe lo que opinas de esta oferta..." : "Inicia sesión para poder escribir comentarios..."}
+                                        value={newCommentContent}
+                                        onChange={(e) => setNewCommentContent(e.target.value)}
+                                        disabled={!user}
+                                        rows={3}
+                                        style={{
+                                            width: '100%',
+                                            padding: '12px',
+                                            borderRadius: '8px',
+                                            border: '1px solid #334155',
+                                            background: '#090d16',
+                                            color: '#e2e8f0',
+                                            fontSize: '13px',
+                                            resize: 'none',
+                                            boxSizing: 'border-box'
+                                        }}
+                                    />
+                                    {user ? (
+                                        <button 
+                                            type="submit" 
+                                            className="btn btn-primary"
+                                            style={{ alignSelf: 'flex-end', padding: '8px 24px', borderRadius: '4px', cursor: 'pointer', fontSize: '13px', fontWeight: '600' }}
+                                        >
+                                            Publicar Comentario
+                                        </button>
+                                    ) : (
+                                        <button 
+                                            type="button" 
+                                            className="btn btn-secondary"
+                                            onClick={() => {
+                                                setAuthMode('login');
+                                                setIsAuthModalOpen(true);
+                                            }}
+                                            style={{ alignSelf: 'flex-end', padding: '8px 24px', borderRadius: '4px', cursor: 'pointer', fontSize: '13px', fontWeight: '600' }}
+                                        >
+                                            Iniciar Sesión para Comentar
+                                        </button>
+                                    )}
+                                </form>
+                            </div>
                         </div>
                         </>
                     )}
@@ -1904,6 +2304,55 @@ export default function Home() {
                             )}
                         </button>
                     </form>
+
+                    <div className="social-login-separator" style={{ display: 'flex', alignItems: 'center', margin: '20px 0', color: 'var(--text-muted)', fontSize: '0.8rem' }}>
+                        <div style={{ flex: 1, height: '1px', background: '#1f2937' }}></div>
+                        <span style={{ padding: '0 10px' }}>O ingresa con</span>
+                        <div style={{ flex: 1, height: '1px', background: '#1f2937' }}></div>
+                    </div>
+                    
+                    <div className="social-login-buttons" style={{ display: 'flex', gap: '10px' }}>
+                        <button 
+                            type="button" 
+                            className="btn btn-secondary w-full"
+                            style={{ 
+                                display: 'flex', 
+                                alignItems: 'center', 
+                                justifyContent: 'center', 
+                                gap: '8px', 
+                                background: '#1e293b', 
+                                border: '1px solid #334155',
+                                cursor: 'pointer',
+                                padding: '10px 12px',
+                                fontSize: '0.85rem',
+                                color: '#e2e8f0',
+                                borderRadius: 'var(--radius-sm)'
+                            }}
+                            onClick={() => handleOAuthLogin('google')}
+                        >
+                            <i className="fa-brands fa-google" style={{ color: '#ea4335' }}></i> Google
+                        </button>
+                        <button 
+                            type="button" 
+                            className="btn btn-secondary w-full"
+                            style={{ 
+                                display: 'flex', 
+                                alignItems: 'center', 
+                                justifyContent: 'center', 
+                                gap: '8px', 
+                                background: '#1e293b', 
+                                border: '1px solid #334155',
+                                cursor: 'pointer',
+                                padding: '10px 12px',
+                                fontSize: '0.85rem',
+                                color: '#e2e8f0',
+                                borderRadius: 'var(--radius-sm)'
+                            }}
+                            onClick={() => handleOAuthLogin('github')}
+                        >
+                            <i className="fa-brands fa-github" style={{ color: '#fff' }}></i> GitHub
+                        </button>
+                    </div>
                 </div>
             </div>
 
