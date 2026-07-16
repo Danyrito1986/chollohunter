@@ -205,6 +205,17 @@ export default function Home() {
     const [activeTab, setActiveTab] = useState('home'); // 'home' | 'alerts'
     const [activeCategory, setActiveCategory] = useState('all');
     const [searchQuery, setSearchQuery] = useState('');
+    const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+
+    useEffect(() => {
+        const handler = setTimeout(() => {
+            setDebouncedSearchQuery(searchQuery);
+        }, 400);
+        return () => {
+            clearTimeout(handler);
+        };
+    }, [searchQuery]);
+
     const [filterStore, setFilterStore] = useState('all');
     const [filterSort, setFilterSort] = useState('hottest');
     const [filterCountry, setFilterCountry] = useState('all');
@@ -411,11 +422,43 @@ export default function Home() {
             const start = pageNumber * ITEMS_PER_PAGE;
             const end = start + ITEMS_PER_PAGE - 1;
 
-            const { data, error } = await supabase
-                .from('offers')
-                .select('*')
-                .order('temp', { ascending: false })
-                .range(start, end);
+            let query = supabase.from('offers').select('*');
+
+            // 1. Filtro de búsqueda (debounced)
+            if (debouncedSearchQuery.trim() !== '') {
+                query = query.or(`title.ilike.%${debouncedSearchQuery.trim()}%,desc.ilike.%${debouncedSearchQuery.trim()}%`);
+            }
+
+            // 2. Filtro de categoría
+            if (activeCategory !== 'all') {
+                query = query.eq('category', activeCategory);
+            }
+
+            // 3. Filtro de país
+            if (filterCountry !== 'all') {
+                query = query.ilike('id', `ch-${filterCountry.toLowerCase()}-%`);
+            }
+
+            // 4. Filtro de tienda
+            if (filterStore !== 'all') {
+                query = query.ilike('store', `%${filterStore}%`);
+            }
+
+            // 5. Ordenamiento
+            if (filterSort === 'hottest') {
+                query = query.order('temp', { ascending: false });
+            } else if (filterSort === 'newest') {
+                query = query.order('created_date', { ascending: false });
+            } else if (filterSort === 'price-low') {
+                query = query.order('price', { ascending: true });
+            } else if (filterSort === 'discount') {
+                query = query.order('temp', { ascending: false });
+            }
+
+            // 6. Rango
+            query = query.range(start, end);
+
+            const { data, error } = await query;
 
             if (error) throw error;
 
@@ -491,13 +534,15 @@ export default function Home() {
     };
 
     const loadInitialData = async () => {
-        // 1. Fetch First Page of Offers
-        setPage(0);
-        await fetchOffersPage(0, false);
-
-        // 2. Fetch Alerts
+        // 1. Fetch Alerts (Offers are loaded automatically by filters useEffect)
         await fetchUserAlerts();
     };
+
+    // Disparar carga de ofertas cuando cambian los filtros o la búsqueda (debounced)
+    useEffect(() => {
+        setPage(0);
+        fetchOffersPage(0, false);
+    }, [debouncedSearchQuery, activeCategory, filterCountry, filterStore, filterSort]);
 
     const loadOffersFromLocalStorage = () => {
         const local = localStorage.getItem("chollohunter_offers");
@@ -1267,14 +1312,19 @@ export default function Home() {
 
     // --- Search & Filtering Calculation ---
     const filteredOffers = offers.filter(offer => {
+        const titleStr = offer.title || '';
+        const descStr = offer.desc || '';
+        const storeStr = offer.store || '';
+        
         const matchesQuery = 
-            offer.title.toLowerCase().includes(searchQuery.toLowerCase()) || 
-            offer.desc.toLowerCase().includes(searchQuery.toLowerCase());
+            titleStr.toLowerCase().includes(debouncedSearchQuery.toLowerCase()) || 
+            descStr.toLowerCase().includes(debouncedSearchQuery.toLowerCase());
+            
         const matchesCategory = activeCategory === 'all' || offer.category === activeCategory;
         
-        // Búsqueda flexible de tienda (por si tiene sufijo)
+        // Búsqueda flexible de tienda
         const matchesStore = filterStore === 'all' || 
-            offer.store.toLowerCase().includes(filterStore.toLowerCase());
+            storeStr.toLowerCase().includes(filterStore.toLowerCase());
             
         const matchesCountry = filterCountry === 'all' || getOfferCountry(offer) === filterCountry;
         

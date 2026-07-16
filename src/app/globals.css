@@ -1365,8 +1365,13 @@ h1, h2, h3, h4, h5, h6 {
 }
 
 @media (max-width: 768px) {
+    .hero-section {
+        padding: 80px 0 40px 0;
+    }
+
     .hero-section h1 {
-        font-size: 2.5rem;
+        font-size: 2rem;
+        line-height: 1.3;
     }
     
     .nav-links {
@@ -1380,18 +1385,30 @@ h1, h2, h3, h4, h5, h6 {
     .search-container {
         flex-direction: column;
         border-radius: var(--radius-md);
+        padding: 16px;
+        width: 100%;
     }
     
     .search-bar {
         width: 100%;
+        min-width: 100%;
     }
     
     .search-filters {
         width: 100%;
+        flex-direction: column;
+        gap: 12px;
     }
     
     .search-filters select {
-        flex: 1;
+        width: 100%;
+        flex: none;
+    }
+
+    .section-title-bar {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
     }
     
     .footer-container {
@@ -1401,8 +1418,44 @@ h1, h2, h3, h4, h5, h6 {
     .footer-copy {
         grid-column: span 1;
     }
+
+    /* Modal Mobile Adjustments */
+    .modal-content {
+        width: calc(100% - 24px);
+        margin: 12px;
+        max-height: 92vh;
+    }
     
     .modal-body-detail {
-        padding: 24px;
+        padding: 20px;
+    }
+
+    .detail-img-container {
+        height: 200px;
+    }
+}
+
+/* Extra small devices / Phones */
+@media (max-width: 480px) {
+    .hero-section h1 {
+        font-size: 1.7rem;
+    }
+    
+    .hero-section p {
+        font-size: 0.9rem;
+    }
+
+    .category-pill {
+        padding: 8px 16px;
+        font-size: 0.85rem;
+    }
+    
+    .section-title-bar h2 {
+        font-size: 1.5rem;
+    }
+
+    .offers-grid {
+        grid-template-columns: 1fr; /* Single column card view for narrow screens */
+        gap: 16px;
     }
 }

@@ -19,6 +19,11 @@ export const metadata = {
   description: "Encuentra las mejores ofertas y chollos en tecnología, moda, hogar y más. Monitoreo de precios impulsado por IA y enlaces afiliados.",
 };
 
+export const viewport = {
+  width: "device-width",
+  initialScale: 1,
+};
+
 export default function RootLayout({ children }) {
   return (
     <html lang="es" className={`${outfit.variable} ${plusJakartaSans.variable}`}>
